@@ -116,3 +116,17 @@ textarea, select { font: inherit; border-radius: 0; }
 .neu-box summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; list-style: none; text-transform: uppercase; letter-spacing: .12em; font-size: .8rem; }
 .neu-box summary::-webkit-details-marker { display: none; }
 .neu-box[open] summary { border-bottom: 1px solid var(--rMittel); margin-bottom: 8px; }
+
+/* Schlanker Bearbeiten-Bereich: eine Zeile Text, eine Zeile Eigenschaften, ein Bereich offen */
+.panel { gap: 10px; padding: 0 0 14px 29px; }
+.panel-zeile { display: flex; align-items: flex-end; gap: 8px; }
+.panel-zeile .eingabe { flex: 1; }
+.neben.pfeil { padding: 0; width: 44px; font-size: 16px; letter-spacing: 0; }
+.eigen { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.eig { min-height: 40px; font-size: 10.5px; font-weight: 200; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mC); }
+.eig[aria-pressed="true"] { font-weight: 500; color: var(--tinte); text-decoration: underline; text-underline-offset: 6px; }
+.bereich { padding: 4px 0 2px; }
+.loeschen { justify-self: start; min-height: 40px; font-size: 10px; letter-spacing: 0.26em; text-transform: uppercase; color: var(--faint); }
+.loeschen:hover { color: var(--sek); }
+.bereich .wahl.klein { gap: 0 14px; }
+.bereich .wahl.klein button { min-height: 40px; letter-spacing: 0.1em; }

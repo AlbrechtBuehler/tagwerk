@@ -236,94 +236,105 @@
     return w;
   }
 
+  var sub = null;                       // welcher Bereich der gewählten Aufgabe offen ist
   function panel(t) {
     var id = t.id;
     var p = el('div', 'panel');
 
+    /* Zeile 1: Text und Reihenfolge */
+    var z1 = el('div', 'panel-zeile');
     var f = el('input', 'eingabe'); f.type = 'text'; f.value = t.text; f.maxLength = 200; f.setAttribute('aria-label', 'Text ändern');
     function commitText(quiet) { var c = cur(id), v = f.value.trim(); if (c && v && v !== c.text) put(Object.assign({}, c, { text: v }), quiet); }
     f.addEventListener('keydown', function (e) { if (e.key === 'Enter') { f.blur(); } });
     f.addEventListener('blur', function () { commitText(true); });
-    p.appendChild(f);
+    z1.appendChild(f);
+    z1.appendChild(button('neben pfeil', '↑', function () { move(id, -1); }, { 'aria-label': 'Nach oben' }));
+    z1.appendChild(button('neben pfeil', '↓', function () { move(id, 1); }, { 'aria-label': 'Nach unten' }));
+    p.appendChild(z1);
 
-    p.appendChild(el('span', 'label', 'Notiz'));
-    var n = el('textarea', 'notiz'); n.value = t.note; n.maxLength = 2000; n.rows = 3; n.setAttribute('aria-label', 'Notiz');
-    n.addEventListener('blur', function () { var c = cur(id); if (c && n.value !== c.note) put(Object.assign({}, c, { note: n.value }), true); });
-    p.appendChild(n);
+    /* Zeile 2: Eigenschaften als ruhige Zeile, jeweils nur ein Bereich offen */
+    var done = t.items.filter(function (x) { return x.d; }).length;
+    var tagTxt = !t.date ? 'Ohne Tag' : t.date === today() ? 'Heute' : t.date === addDays(today(), 1) ? 'Morgen' : nice(t.date);
+    var defs = [
+      ['tag', tagTxt], ['kat', t.cat || 'Kategorie'], ['wdh', t.rec ? REC[t.rec] : 'Wiederkehr'],
+      ['notiz', t.note ? 'Notiz ●' : 'Notiz'], ['liste', t.items.length ? 'Liste ' + done + '/' + t.items.length : 'Liste']
+    ];
+    var z2 = el('div', 'eigen');
+    defs.forEach(function (d) {
+      var b = button('eig', d[1], function () { sub = sub === d[0] ? null : d[0]; render(); }, { 'aria-pressed': sub === d[0] ? 'true' : 'false' });
+      z2.appendChild(b);
+    });
+    p.appendChild(z2);
 
-    p.appendChild(el('span', 'label', 'Checkliste'));
-    var ul = el('ul', 'punkte');
-    t.items.forEach(function (it, i) {
-      var li = el('li', 'punkt' + (it.d ? ' erledigt' : ''));
-      var k = button('kreis', '', function () {
+    var box = el('div', 'bereich');
+    if (sub === 'tag') {
+      var k = el('div', 'panel-knoepfe');
+      k.appendChild(button('neben', 'Heute', function () { var c = cur(id); if (c) put(withDate(c, today())); }));
+      k.appendChild(button('neben', 'Morgen', function () { var c = cur(id); if (c) put(withDate(c, addDays(today(), 1))); }));
+      k.appendChild(button('neben', 'Ohne Tag', function () { var c = cur(id); if (c && !c.rec) put(withDate(c, '')); }));
+      var di = el('input', 'datum'); di.type = 'date'; di.value = t.date || ''; di.setAttribute('aria-label', 'Datum ändern');
+      di.addEventListener('change', function () { var c = cur(id); if (c && di.value) { di.blur(); put(withDate(c, di.value)); } });
+      k.appendChild(di);
+      box.appendChild(k);
+    } else if (sub === 'kat') {
+      box.appendChild(chips(CATS, t.cat, function (c) {
+        var x = cur(id); if (x) put(Object.assign({}, x, { cat: x.cat === c ? '' : c }));
+      }, 'Kategorie'));
+    } else if (sub === 'wdh') {
+      var s = el('select', 'auswahl'); s.setAttribute('aria-label', 'Wiederholung');
+      [['', 'Nie']].concat(Object.keys(REC).map(function (k2) { return [k2, REC[k2]]; })).forEach(function (o) {
+        var op = el('option', null, o[1]); op.value = o[0]; if (o[0] === t.rec) op.selected = true; s.appendChild(op);
+      });
+      s.addEventListener('change', function () {
         var c = cur(id); if (!c) return;
-        put(Object.assign({}, c, { items: c.items.map(function (x, j) { return j === i ? { t: x.t, d: !x.d } : x; }) }));
-      }, { 'aria-label': (it.d ? 'Wieder öffnen: ' : 'Abhaken: ') + it.t });
-      k.appendChild(document.createElement('i'));
-      li.appendChild(k); li.appendChild(el('span', 'ptext', it.t));
-      li.appendChild(button('weg', '×', function () {
-        var c = cur(id); if (!c) return;
-        put(Object.assign({}, c, { items: c.items.filter(function (x, j) { return j !== i; }) }));
-      }, { 'aria-label': 'Punkt entfernen: ' + it.t }));
-      ul.appendChild(li);
-    });
-    p.appendChild(ul);
-    var ni = el('input', 'eingabe punkt-neu'); ni.type = 'text'; ni.maxLength = 200; ni.placeholder = 'Punkt hinzufügen'; ni.enterKeyHint = 'done';
-    ni.setAttribute('aria-label', 'Neuer Punkt der Checkliste');
-    ni.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      var v = ni.value.trim(), c = cur(id);
-      if (!v || !c) return;
-      ni.value = ''; ni.blur();
-      put(Object.assign({}, c, { items: c.items.concat([{ t: v, d: false }]) }));
-      var again = document.querySelector('.panel .punkt-neu'); if (again) again.focus();
-    });
-    p.appendChild(ni);
+        var v = s.value;
+        s.blur();
+        var u = Object.assign({}, c, { rec: v });
+        if (v && !c.date) u = withDate(u, today());          // Wiederkehrendes braucht einen Starttag
+        else if (v && !c.anchor) u.anchor = parse(c.date).getDate();
+        put(u);
+      });
+      box.appendChild(s);
+    } else if (sub === 'notiz') {
+      var n = el('textarea', 'notiz'); n.value = t.note; n.maxLength = 2000; n.rows = 3; n.setAttribute('aria-label', 'Notiz');
+      n.addEventListener('blur', function () { var c = cur(id); if (c && n.value !== c.note) put(Object.assign({}, c, { note: n.value }), true); });
+      box.appendChild(n);
+    } else if (sub === 'liste') {
+      var ul = el('ul', 'punkte');
+      t.items.forEach(function (it, i) {
+        var li = el('li', 'punkt' + (it.d ? ' erledigt' : ''));
+        var k3 = button('kreis', '', function () {
+          var c = cur(id); if (!c) return;
+          put(Object.assign({}, c, { items: c.items.map(function (x, j) { return j === i ? { t: x.t, d: !x.d } : x; }) }));
+        }, { 'aria-label': (it.d ? 'Wieder öffnen: ' : 'Abhaken: ') + it.t });
+        k3.appendChild(document.createElement('i'));
+        li.appendChild(k3); li.appendChild(el('span', 'ptext', it.t));
+        li.appendChild(button('weg', '×', function () {
+          var c = cur(id); if (!c) return;
+          put(Object.assign({}, c, { items: c.items.filter(function (x, j) { return j !== i; }) }));
+        }, { 'aria-label': 'Punkt entfernen: ' + it.t }));
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+      var ni = el('input', 'eingabe punkt-neu'); ni.type = 'text'; ni.maxLength = 200; ni.placeholder = 'Punkt hinzufügen'; ni.enterKeyHint = 'done';
+      ni.setAttribute('aria-label', 'Neuer Punkt der Checkliste');
+      ni.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        var v = ni.value.trim(), c = cur(id);
+        if (!v || !c) return;
+        ni.value = ''; ni.blur();
+        put(Object.assign({}, c, { items: c.items.concat([{ t: v, d: false }]) }));
+        var again = document.querySelector('.panel .punkt-neu'); if (again) again.focus();
+      });
+      box.appendChild(ni);
+    }
+    if (sub) p.appendChild(box);
 
-    p.appendChild(el('span', 'label', 'Kategorie'));
-    p.appendChild(chips(CATS, t.cat, function (c) {
-      var x = cur(id); if (x) put(Object.assign({}, x, { cat: x.cat === c ? '' : c }));
-    }, 'Kategorie'));
-
-    p.appendChild(el('span', 'label', 'Wiederholung'));
-    var s = el('select', 'auswahl'); s.setAttribute('aria-label', 'Wiederholung');
-    [['', 'Nie']].concat(Object.keys(REC).map(function (k) { return [k, REC[k]]; })).forEach(function (o) {
-      var op = el('option', null, o[1]); op.value = o[0]; if (o[0] === t.rec) op.selected = true; s.appendChild(op);
-    });
-    s.addEventListener('change', function () {
-      var c = cur(id); if (!c) return;
-      var v = s.value;
-      s.blur();
-      var u = Object.assign({}, c, { rec: v });
-      if (v && !c.date) u = withDate(u, today());          // Wiederkehrendes braucht einen Starttag
-      else if (v && !c.anchor) u.anchor = parse(c.date).getDate();
-      put(u);
-    });
-    p.appendChild(s);
-
-    p.appendChild(el('span', 'label', 'Reihenfolge'));
-    var rk = el('div', 'panel-knoepfe');
-    rk.appendChild(button('neben', 'Nach oben', function () { move(id, -1); }));
-    rk.appendChild(button('neben', 'Nach unten', function () { move(id, 1); }));
-    p.appendChild(rk);
-
-    p.appendChild(el('span', 'label', 'Tag'));
-    var k = el('div', 'panel-knoepfe');
-    k.appendChild(button('neben', 'Heute', function () { var c = cur(id); if (c) put(withDate(c, today())); }));
-    k.appendChild(button('neben', 'Morgen', function () { var c = cur(id); if (c) put(withDate(c, addDays(today(), 1))); }));
-    k.appendChild(button('neben', 'Ohne Tag', function () { var c = cur(id); if (c && !c.rec) put(withDate(c, '')); }));
-    var di = el('input', 'datum'); di.type = 'date'; di.value = t.date || ''; di.setAttribute('aria-label', 'Datum ändern');
-    di.addEventListener('change', function () { var c = cur(id); if (c && di.value) { di.blur(); put(withDate(c, di.value)); } });
-    k.appendChild(di);
-    p.appendChild(k);
-
-    var gef = el('div', 'abgesetzt');
     var armed = delArm === id;
-    gef.appendChild(button('neben', armed ? 'Sicher löschen?' : 'Löschen', function () {
+    p.appendChild(button('loeschen', armed ? 'Sicher löschen?' : 'Löschen', function () {
       if (armed) { delArm = null; remove(id); } else { delArm = id; render(); }
     }));
-    p.appendChild(gef);
     return p;
   }
 
@@ -342,7 +353,7 @@
     var kreis = button('kreis', '', function () { toggleDone(t.id); },
       { 'aria-label': t.done ? 'Wieder öffnen: ' + t.text : 'Abhaken: ' + t.text });
     kreis.appendChild(document.createElement('i'));
-    var txt = button('text', '', function () { sel = sel === t.id ? null : t.id; delArm = null; render(); }, { 'aria-expanded': sel === t.id ? 'true' : 'false' });
+    var txt = button('text', '', function () { sel = sel === t.id ? null : t.id; sub = null; delArm = null; render(); }, { 'aria-expanded': sel === t.id ? 'true' : 'false' });
     txt.appendChild(el('span', 't', t.text));
     var m = metaOf(t);
     if (m) txt.appendChild(el('span', 'm', m));
