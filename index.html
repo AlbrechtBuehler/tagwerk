@@ -14,6 +14,7 @@
 </head>
 <body>
 <main class="fenster">
+  <aside class="seite">
   <header class="kopf-seite">
     <h1 class="wortmarke">Tagwerk</h1>
     <button type="button" class="stand" id="stand" aria-live="polite" title="Abgleich mit dem privaten Repo einrichten">LÄDT</button>
@@ -35,7 +36,9 @@
     <button type="button" data-f="Freizeit" aria-pressed="false">Freizeit</button>
     <button type="button" data-f="Meta" aria-pressed="false">Meta</button>
   </nav>
+  </aside>
 
+  <div class="haupt">
   <details class="neu-box" id="neubox">
   <summary>+ Neue Aufgabe</summary>
   <form class="formular" id="formular" autocomplete="off">
@@ -62,7 +65,7 @@
     </div>
     <label class="label" for="wdh">Wiederholung</label>
     <select class="auswahl" id="wdh">
-      <option value="">Nie</option>
+      <option value="">Keine Wiederholung</option>
       <option value="d">Täglich</option>
       <option value="w">Werktags</option>
       <option value="1w">Wöchentlich</option>
@@ -74,6 +77,7 @@
   </details>
 
   <section id="tage" aria-label="Aufgaben nach Tagen"></section>
+  </div>
 
   <dialog class="dlg" id="syncdlg" aria-labelledby="s-titel">
     <form id="s-form" autocomplete="off">
@@ -95,7 +99,7 @@
   </dialog>
 
   <footer class="fuss">
-    <div class="meta" id="fuss">Erledigtes aus vergangenen Tagen wird ausgeblendet. Reihenfolge ändern: Aufgabe gedrückt halten und ziehen. Abgleich einrichten: oben rechts auf den Stand tippen.</div>
+    <div class="meta" id="fuss">Erledigtes aus vergangenen Tagen wird ausgeblendet. Reihenfolge ändern: Aufgabe gedrückt halten und ziehen. Abgleich einrichten: auf den Stand neben «Tagwerk» tippen.</div>
   </footer>
 </main>
 

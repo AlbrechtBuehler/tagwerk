@@ -153,26 +153,43 @@ button.stand:hover { color: var(--tinte); }
 .dlg-fuss { margin-top: 18px; align-items: center; }
 .dlg-fuss .loeschen { margin-left: auto; }
 
-/* Desktop (19.12.2026): links Zeitraum, Filter und Erfassen; rechts die Liste */
+/* Desktop (19.12.2026, zweite Fassung): schmale Seitenleiste mit Zeitraum und Kategorien,
+   rechts oben eine Erfassen-Zeile wie in To Do, darunter die Liste. */
+.seite, .haupt { display: contents; }
 @media (min-width: 980px) {
-  .fenster {
-    max-width: 1180px; display: grid; grid-template-columns: 320px minmax(0, 1fr); column-gap: 56px;
-    grid-template-rows: auto auto auto auto 1fr; align-content: start;
-  }
-  .kopf-seite, .ansicht, .filter, .neu-box, .fuss { grid-column: 1; }
-  #tage { grid-column: 2; grid-row: 1 / 6; }
-  .fuss { grid-row: 5; align-self: end; }
-  .ansicht { flex-direction: column; align-items: stretch; padding: 0 0 14px; border-top: 1px solid var(--rStark); }
-  .ansicht button { flex-direction: row; justify-content: space-between; align-items: baseline; min-height: 40px; padding: 0;
-    text-transform: uppercase; letter-spacing: 0.22em; font-size: 11px; border-bottom: 1px solid var(--rLeise); }
-  .ansicht button[aria-pressed="true"] { font-size: 12px; }
-  .filter { flex-direction: column; align-items: flex-start; gap: 0; padding: 0 0 14px; }
-  .filter button { min-height: 34px; }
+  .fenster { max-width: 1160px; display: grid; grid-template-columns: 230px minmax(0, 1fr); column-gap: 64px; align-items: start; }
+  .seite { display: flex; flex-direction: column; position: sticky; top: 0; padding-top: 6px; }
+  .haupt { display: block; grid-column: 2; padding-top: 6px; }
+  .fuss { grid-column: 1 / -1; }
+  .kopf-seite { flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 26px; }
+  .wortmarke { font-size: 22px; }
+  button.stand { min-height: 0; text-align: left; }
+  .seite .ansicht, .seite .filter { flex-direction: column; align-items: stretch; gap: 0; padding: 0 0 22px; }
+  .seite .ansicht { border-top: 1px solid var(--rStark); }
+  .seite .ansicht button, .seite .filter button { flex-direction: row; justify-content: space-between; align-items: center; min-height: 36px; padding: 0;
+    text-transform: uppercase; letter-spacing: 0.2em; font-size: 10.5px; text-align: left; }
+  .seite .ansicht button { border-bottom: 1px solid var(--rLeise); }
+  .seite .ansicht .zahl { font-size: 13px; font-weight: 300; }
+  .seite .ansicht button[aria-pressed="true"], .seite .filter button[aria-pressed="true"] { font-size: 10.5px; color: var(--tinte); font-weight: 500; }
+  .seite .filter::before { content: 'Kategorie'; font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--mB); padding: 0 0 8px; }
+
+  /* Erfassen: eine Zeile, Optionen klein darunter */
   .neu-box summary { display: none; }
-  .neu-box { border-top: 1px solid var(--rStark); margin: 0; }
-  .formular { border-top: 0; padding-top: 0; }
-  .eingabe-zeile { flex-direction: column; align-items: stretch; }
-  #formular > .eingabe-zeile .eingabe { font-size: 22px; }
-  #tage .tag:first-child .tag-kopf { padding-top: 0; border-top: 0; }
+  .neu-box { border-top: 1px solid var(--rStark); margin: 0 0 8px; }
+  .formular { display: flex; flex-wrap: wrap; align-items: center; gap: 0 30px; border-top: 0; padding: 14px 0 18px; }
+  .formular .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .eingabe-zeile { flex: 1 1 100%; align-items: center; }
+  #neu { font-size: 22px; font-weight: 200; }
+  .los { padding: 0 22px; }
+  #wahl, #kat { gap: 0 14px; }
+  #wahl button, #kat button { min-height: 40px; font-size: 10px; letter-spacing: 0.2em; }
+  #wahl button[aria-pressed="true"], #kat button[aria-pressed="true"] { font-size: 10px; }
+  #wahl .datum { min-height: 36px; font-size: 13px; padding: 4px 0; }
+  #wdh { min-width: 220px; min-height: 36px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.16em; padding: 4px 24px 4px 0; }
+
+  #tage .tag-kopf { padding-top: 26px; }
+  #tage .tag:first-child .tag-kopf { border-top-color: var(--rMittel); }
+  .tag-kopf .kat { font-size: 17px; }
   .text { font-size: 16px; }
+  .leer { font-size: 15px; }
 }
