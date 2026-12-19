@@ -1,0 +1,36 @@
+/* Tagwerk: Bauhaus-Gestaltung (Tokens aus dem Design System «Bauhaus», Stand 19.12.2026).
+   Entscheid: erledigte Aufgaben treten zurück (mC, durchgestrichen) statt halbfett zu werden.
+   In GÄPP heisst 500 «gebucht»; bei Aufgaben soll Erledigtes aus dem Blick, nicht in den Vordergrund. */
+@font-face {
+  font-family: 'Jost';
+  src: url('../fonts/Jost-Variable.woff2') format('woff2');
+  font-weight: 200 500;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --grund: #2e3133; --umgebung: #1f2224; --tinte: #f2f4f4; --sek: #d2d5d6;
+  --ruhig: #bcbfc0; --mA: #aaaeaf; --mB: #a5a9aa; --mC: #929698;
+  --rStark: #878c8e; --rMittel: #5f6467; --rLeise: #43474a; --faint: #6e7274;
+  --sans: 'Jost', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+@media print {
+  :root {
+    --grund: #ffffff; --umgebung: #dcdedf; --tinte: #1d1f20; --sek: #3f4244;
+    --ruhig: #5c6062; --mA: #6b6f71; --mB: #707476; --mC: #7c8082;
+    --rStark: #979b9d; --rMittel: #c6c9ca; --rLeise: #e3e5e6; --faint: #a8acae;
+  }
+  .werkzeug, .formular, .panel { display: none !important; }
+}
+* { box-sizing: border-box; border-radius: 0; }
+html, body { margin: 0; background: var(--umgebung); color: var(--ruhig); }
+body {
+  font-family: var(--sans); font-weight: 400; font-size: 15px; line-height: 1.5;
+  font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;
+  min-height: 100vh; min-height: 100dvh;
+}
+button, input { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; }
+button { cursor: pointer; }
+:focus { outline: none; }
+:focus-visible { outline: 1px solid var(--tinte); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

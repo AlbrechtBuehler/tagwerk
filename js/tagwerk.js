@@ -1,0 +1,427 @@
+/* Tagwerk: Aufgaben nach Tagen. Daten privat pro Person in der Artefakt-Datenbank (data/users/<id>/<aufgabe>).
+   Fehlt die Datenbank (nicht angemeldet, kein Netz), läuft die Seite lokal im Browser weiter und sagt das im Kopf.
+   19.12.2026: Wiederkehr, Notiz, Checkliste, Kategorien. Entscheid Wiederkehr: Beim Abhaken entsteht die nächste Aufgabe
+   als eigene Zeile; war die Aufgabe überfällig, wird der nächste Termin nach heute gesucht (Verpasstes staut sich nicht an). */
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var LS_KEY = 'tagwerk.v1', LS_FILTER = 'tagwerk.filter';
+  var CATS = ['Haushalt', 'Büro', 'Finanzen', 'Freizeit', 'Meta'];
+  var REC = { d: 'Täglich', w: 'Werktags', '1w': 'Wöchentlich', '2w': 'Alle 2 Wochen', m: 'Monatlich', y: 'Jährlich' };
+
+  var tasks = new Map();
+  var db = null, base = '', mode = 'laden';   // 'laden' | 'konto' | 'lokal'
+  var sel = null, delArm = null;
+  var addMode = 'heute', addCat = '', filter = '', view = 'heute', LS_VIEW = 'tagwerk.view';
+  var pending = false, lastDay = '';
+
+  /* ---------- Datum ---------- */
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function today() { return iso(new Date()); }
+  function parse(s) { var p = s.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
+  function addDays(s, n) { var d = parse(s); d.setDate(d.getDate() + n); return iso(d); }
+  function addMonths(s, n, anchor) {
+    var d = parse(s), day = anchor || d.getDate();
+    var x = new Date(d.getFullYear(), d.getMonth() + n, 1);
+    var last = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate();
+    x.setDate(Math.min(day, last));
+    return iso(x);
+  }
+  var fWd = new Intl.DateTimeFormat('de-CH', { weekday: 'short' });
+  var fWdLong = new Intl.DateTimeFormat('de-CH', { weekday: 'long' });
+  var fMon = new Intl.DateTimeFormat('de-CH', { month: 'short' });
+  function nice(s) { var d = parse(s); return fWd.format(d).replace('.', '') + ' ' + d.getDate() + '. ' + fMon.format(d).replace('.', ''); }
+  function weekday(s) { return fWdLong.format(parse(s)); }
+  function newId() {
+    try { return crypto.randomUUID().replace(/-/g, '').slice(0, 20); } catch (e) {}
+    return 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  /* ---------- Wiederkehr ---------- */
+  function step(s, t) {
+    switch (t.rec) {
+      case 'w': var d = addDays(s, 1), wd = parse(d).getDay(); return wd === 6 ? addDays(d, 2) : wd === 0 ? addDays(d, 1) : d;
+      case '1w': return addDays(s, 7);
+      case '2w': return addDays(s, 14);
+      case 'm': return addMonths(s, 1, t.anchor);
+      case 'y': return addMonths(s, 12, t.anchor);
+      default: return addDays(s, 1);
+    }
+  }
+  function nextDate(t) {
+    var t0 = today(), n = t.date || t0, i = 0;
+    do { n = step(n, t); i++; } while (n <= t0 && i < 800);
+    return n;
+  }
+  function withDate(t, date) { return Object.assign({}, t, { date: date, anchor: date ? parse(date).getDate() : 0 }); }
+
+  /* ---------- Speicher ---------- */
+  function norm(id, v) {
+    return {
+      id: id, text: String(v.text || ''), date: v.date || '', done: !!v.done, doneAt: v.doneAt || '', created: v.created || 0,
+      cat: CATS.indexOf(v.cat) >= 0 ? v.cat : '', rec: REC[v.rec] ? v.rec : '', anchor: v.anchor || 0,
+      note: typeof v.note === 'string' ? v.note : '', nextId: v.nextId || '',
+      items: Array.isArray(v.items) ? v.items.map(function (x) { return { t: String((x && x.t) || ''), d: !!(x && x.d) }; }) : []
+    };
+  }
+  function clean(t) {
+    return { text: t.text, date: t.date || '', done: !!t.done, doneAt: t.doneAt || '', created: t.created, cat: t.cat || '', rec: t.rec || '',
+      anchor: t.anchor || 0, note: t.note || '', nextId: t.nextId || '', items: t.items || [] };
+  }
+  function loadLocal() {
+    try {
+      var a = JSON.parse(localStorage.getItem(LS_KEY) || '[]');
+      tasks = new Map(a.map(function (t) { return [t.id, norm(t.id, t)]; }));
+    } catch (e) { tasks = new Map(); }
+  }
+  function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(Array.from(tasks.values()))); } catch (e) {} }
+  function put(t, quiet) {
+    tasks.set(t.id, t);
+    if (!quiet) render();
+    if (mode === 'konto') {
+      db.doc(base + '/' + t.id).set(clean(t)).catch(function () { setStand('SPEICHERN FEHLGESCHLAGEN'); });
+    } else { saveLocal(); }
+  }
+  function remove(id) {
+    tasks.delete(id);
+    if (sel === id) sel = null;
+    render();
+    if (mode === 'konto') {
+      db.doc(base + '/' + id).delete().catch(function () { setStand('LÖSCHEN FEHLGESCHLAGEN'); });
+    } else { saveLocal(); }
+  }
+  function setStand(s) { $('stand').textContent = s; }
+  function standText() { setStand(mode === 'konto' ? 'IM KONTO GESPEICHERT' : mode === 'lokal' ? 'NUR AUF DIESEM GERÄT' : 'LÄDT'); }
+  function cur(id) { return tasks.get(id); }
+
+  function goLocal() {
+    if (mode === 'konto') return;
+    mode = 'lokal'; loadLocal(); standText(); render();
+  }
+  async function start() {
+    var timer = setTimeout(goLocal, 10000);
+    try {
+      if (!self.claude || !self.claude.use) { clearTimeout(timer); goLocal(); return; }
+      var d = await self.claude.use('db');
+      var u = await self.claude.use('user');
+      var uid = u && u.id ? await u.id() : null;
+      if (!d || !uid) { clearTimeout(timer); goLocal(); return; }
+      db = d; base = 'data/users/' + uid;
+      db.collection(base).onSnapshot(function (snap) {
+        clearTimeout(timer);
+        var m = new Map();
+        snap.docs.forEach(function (x) { var v = x.data(); if (v && typeof v.text === 'string') m.set(x.id, norm(x.id, v)); });
+        tasks = m; mode = 'konto'; standText(); render();
+      }, function () { clearTimeout(timer); goLocal(); });
+    } catch (e) { clearTimeout(timer); goLocal(); }
+  }
+
+  /* ---------- Anzeige ---------- */
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function button(cls, text, fn, extra) {
+    var b = el('button', cls, text); b.type = 'button';
+    b.addEventListener('click', function () { if (document.activeElement && document.activeElement !== b && document.activeElement.blur) document.activeElement.blur(); fn(); });
+    if (extra) Object.keys(extra).forEach(function (k) { b.setAttribute(k, extra[k]); });
+    return b;
+  }
+  function sortTasks(a, b) {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    return (a.created || 0) - (b.created || 0);
+  }
+  function cnt(n) { return n + (n === 1 ? ' AUFGABE' : ' AUFGABEN'); }
+
+  function dow(s) { return (parse(s).getDay() + 6) % 7; }
+  function range(v, t0) {            // null = alles
+    var we = addDays(t0, 6 - dow(t0));
+    if (v === 'heute') return [t0, t0];
+    if (v === 'morgen') return [addDays(t0, 1), addDays(t0, 1)];
+    if (v === 'woche') return [t0, we];
+    if (v === 'naechste') return [addDays(we, 1), addDays(we, 7)];
+    return null;
+  }
+  function counts() {
+    var t0 = today(), c = { heute: 0, morgen: 0, woche: 0, naechste: 0, alle: 0 }, we = addDays(t0, 6 - dow(t0)), t1 = addDays(t0, 1), nw = addDays(we, 7);
+    tasks.forEach(function (t) {
+      if (t.done || (filter && t.cat !== filter)) return;
+      c.alle++;
+      if (!t.date) return;
+      if (t.date <= t0) c.heute++;
+      if (t.date === t1) c.morgen++;
+      if (t.date <= we) c.woche++;
+      if (t.date > we && t.date <= nw) c.naechste++;
+    });
+    return c;
+  }
+  function showCounts() {
+    var c = counts();
+    document.querySelectorAll('#ansicht button').forEach(function (b) { b.querySelector('.zahl').textContent = c[b.dataset.v]; });
+  }
+  function groups() {
+    var t0 = today(), horizont = addDays(t0, 6);
+    var vis = Array.from(tasks.values()).filter(function (t) {
+      if (filter && t.cat !== filter) return false;
+      if (!t.done) return true;
+      var ref = t.doneAt && t.doneAt > (t.date || '') ? t.doneAt : (t.date || t.doneAt || t0);
+      return ref >= t0;                              // Erledigtes verschwindet, wenn sein Tag vorbei ist
+    });
+    var out = [];
+    var r = range(view, t0);
+    var over = vis.filter(function (t) { return !t.done && t.date && t.date < t0; });
+    if (view === 'morgen' || view === 'naechste') over = [];
+    if (over.length) out.push({ key: 'over', name: 'Überfällig', meta: over.length + ' OFFEN', list: over, over: true });
+    var n0 = r ? Math.round((parse(r[0]) - parse(t0)) / 864e5) : 0, n1 = r ? Math.round((parse(r[1]) - parse(t0)) / 864e5) : 6;
+    for (var i = n0; i <= n1; i++) {
+      var day = addDays(t0, i);
+      var list = vis.filter(function (t) { return t.date === day || (i === 0 && t.done && t.date && t.date < t0); }); // heute Erledigtes bleibt heute sichtbar
+      if (i < 2 && (!r || view !== 'woche' || i === 0) && (!r || view !== 'naechste') && (!r || view !== 'morgen' || i === 1) && (!r || view !== 'heute' || i === 0) || list.length || (!r && i < 2)) {
+        out.push({ key: day, name: i === 0 ? 'Heute' : i === 1 ? 'Morgen' : weekday(day), meta: nice(day), list: list, day: day,
+          empty: i === 0 ? 'Nichts offen für heute.' : 'Noch nichts geplant.' });
+      }
+    }
+    var later = r ? [] : vis.filter(function (t) { return t.date && t.date > horizont; });
+    if (later.length) out.push({ key: 'later', name: 'Später', meta: cnt(later.length), list: later });
+    var none = r ? [] : vis.filter(function (t) { return !t.date; });
+    if (none.length) out.push({ key: 'none', name: 'Ohne Tag', meta: cnt(none.length), list: none });
+    out.forEach(function (g) {
+      g.list.sort(g.key === 'later' ? function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : sortTasks(a, b); } : sortTasks);
+      var open = g.list.filter(function (t) { return !t.done; }).length;
+      if (g.day) g.meta = g.meta + (g.list.length ? ' · ' + open + ' OFFEN' : '');
+    });
+    return out;
+  }
+
+  function metaOf(t) {
+    var p = [];
+    if (t.cat) p.push(t.cat);
+    if (t.rec) p.push(REC[t.rec]);
+    if (t.items.length) p.push(t.items.filter(function (x) { return x.d; }).length + '/' + t.items.length);
+    if (t.note) p.push('Notiz');
+    return p.join(' · ');
+  }
+
+  function toggleDone(id) {
+    var t = cur(id); if (!t) return;
+    if (!t.done) {
+      var n = Object.assign({}, t, { done: true, doneAt: today() });
+      if (t.rec) {
+        var nid = newId();
+        n.nextId = nid;
+        put({ id: nid, text: t.text, date: nextDate(t), done: false, doneAt: '', created: Date.now(), cat: t.cat, rec: t.rec,
+          anchor: t.anchor || (t.date ? parse(t.date).getDate() : 0), note: t.note, nextId: '',
+          items: t.items.map(function (x) { return { t: x.t, d: false }; }) }, true);
+      }
+      put(n);
+    } else {
+      var o = Object.assign({}, t, { done: false, doneAt: '' });
+      var nx = t.nextId && cur(t.nextId);
+      if (nx && !nx.done) { o.nextId = ''; put(o, true); remove(nx.id); } else { put(o); }
+    }
+  }
+
+  function chips(list, value, fn, label) {
+    var w = el('div', 'wahl klein'); w.setAttribute('role', 'group'); w.setAttribute('aria-label', label);
+    list.forEach(function (c) {
+      var b = el('button', null, c); b.type = 'button';
+      b.setAttribute('aria-pressed', value === c ? 'true' : 'false');
+      b.addEventListener('click', function () { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); fn(c); });
+      w.appendChild(b);
+    });
+    return w;
+  }
+
+  function panel(t) {
+    var id = t.id;
+    var p = el('div', 'panel');
+
+    var f = el('input', 'eingabe'); f.type = 'text'; f.value = t.text; f.maxLength = 200; f.setAttribute('aria-label', 'Text ändern');
+    function commitText(quiet) { var c = cur(id), v = f.value.trim(); if (c && v && v !== c.text) put(Object.assign({}, c, { text: v }), quiet); }
+    f.addEventListener('keydown', function (e) { if (e.key === 'Enter') { f.blur(); } });
+    f.addEventListener('blur', function () { commitText(true); });
+    p.appendChild(f);
+
+    p.appendChild(el('span', 'label', 'Notiz'));
+    var n = el('textarea', 'notiz'); n.value = t.note; n.maxLength = 2000; n.rows = 3; n.setAttribute('aria-label', 'Notiz');
+    n.addEventListener('blur', function () { var c = cur(id); if (c && n.value !== c.note) put(Object.assign({}, c, { note: n.value }), true); });
+    p.appendChild(n);
+
+    p.appendChild(el('span', 'label', 'Checkliste'));
+    var ul = el('ul', 'punkte');
+    t.items.forEach(function (it, i) {
+      var li = el('li', 'punkt' + (it.d ? ' erledigt' : ''));
+      var k = button('kreis', '', function () {
+        var c = cur(id); if (!c) return;
+        put(Object.assign({}, c, { items: c.items.map(function (x, j) { return j === i ? { t: x.t, d: !x.d } : x; }) }));
+      }, { 'aria-label': (it.d ? 'Wieder öffnen: ' : 'Abhaken: ') + it.t });
+      k.appendChild(document.createElement('i'));
+      li.appendChild(k); li.appendChild(el('span', 'ptext', it.t));
+      li.appendChild(button('weg', '×', function () {
+        var c = cur(id); if (!c) return;
+        put(Object.assign({}, c, { items: c.items.filter(function (x, j) { return j !== i; }) }));
+      }, { 'aria-label': 'Punkt entfernen: ' + it.t }));
+      ul.appendChild(li);
+    });
+    p.appendChild(ul);
+    var ni = el('input', 'eingabe punkt-neu'); ni.type = 'text'; ni.maxLength = 200; ni.placeholder = 'Punkt hinzufügen'; ni.enterKeyHint = 'done';
+    ni.setAttribute('aria-label', 'Neuer Punkt der Checkliste');
+    ni.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      var v = ni.value.trim(), c = cur(id);
+      if (!v || !c) return;
+      ni.value = ''; ni.blur();
+      put(Object.assign({}, c, { items: c.items.concat([{ t: v, d: false }]) }));
+      var again = document.querySelector('.panel .punkt-neu'); if (again) again.focus();
+    });
+    p.appendChild(ni);
+
+    p.appendChild(el('span', 'label', 'Kategorie'));
+    p.appendChild(chips(CATS, t.cat, function (c) {
+      var x = cur(id); if (x) put(Object.assign({}, x, { cat: x.cat === c ? '' : c }));
+    }, 'Kategorie'));
+
+    p.appendChild(el('span', 'label', 'Wiederholung'));
+    var s = el('select', 'auswahl'); s.setAttribute('aria-label', 'Wiederholung');
+    [['', 'Nie']].concat(Object.keys(REC).map(function (k) { return [k, REC[k]]; })).forEach(function (o) {
+      var op = el('option', null, o[1]); op.value = o[0]; if (o[0] === t.rec) op.selected = true; s.appendChild(op);
+    });
+    s.addEventListener('change', function () {
+      var c = cur(id); if (!c) return;
+      var v = s.value;
+      s.blur();
+      var u = Object.assign({}, c, { rec: v });
+      if (v && !c.date) u = withDate(u, today());          // Wiederkehrendes braucht einen Starttag
+      else if (v && !c.anchor) u.anchor = parse(c.date).getDate();
+      put(u);
+    });
+    p.appendChild(s);
+
+    p.appendChild(el('span', 'label', 'Tag'));
+    var k = el('div', 'panel-knoepfe');
+    k.appendChild(button('neben', 'Heute', function () { var c = cur(id); if (c) put(withDate(c, today())); }));
+    k.appendChild(button('neben', 'Morgen', function () { var c = cur(id); if (c) put(withDate(c, addDays(today(), 1))); }));
+    k.appendChild(button('neben', 'Ohne Tag', function () { var c = cur(id); if (c && !c.rec) put(withDate(c, '')); }));
+    var di = el('input', 'datum'); di.type = 'date'; di.value = t.date || ''; di.setAttribute('aria-label', 'Datum ändern');
+    di.addEventListener('change', function () { var c = cur(id); if (c && di.value) { di.blur(); put(withDate(c, di.value)); } });
+    k.appendChild(di);
+    p.appendChild(k);
+
+    var gef = el('div', 'abgesetzt');
+    var armed = delArm === id;
+    gef.appendChild(button('neben', armed ? 'Sicher löschen?' : 'Löschen', function () {
+      if (armed) { delArm = null; remove(id); } else { delArm = id; render(); }
+    }));
+    p.appendChild(gef);
+    return p;
+  }
+
+  function row(t) {
+    var li = el('li', 'zeile' + (t.done ? ' erledigt' : '') + (sel === t.id ? ' offen-sel' : ''));
+    var kopf = el('div', 'zeile-kopf');
+    var kreis = button('kreis', '', function () { toggleDone(t.id); },
+      { 'aria-label': t.done ? 'Wieder öffnen: ' + t.text : 'Abhaken: ' + t.text });
+    kreis.appendChild(document.createElement('i'));
+    var txt = button('text', '', function () { sel = sel === t.id ? null : t.id; delArm = null; render(); }, { 'aria-expanded': sel === t.id ? 'true' : 'false' });
+    txt.appendChild(el('span', 't', t.text));
+    var m = metaOf(t);
+    if (m) txt.appendChild(el('span', 'm', m));
+    kopf.appendChild(kreis); kopf.appendChild(txt); li.appendChild(kopf);
+    if (sel === t.id) li.appendChild(panel(t));
+    return li;
+  }
+
+  function fieldFocused() {
+    var a = document.activeElement;
+    return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('tage').contains(a));
+  }
+  function render() {
+    if (fieldFocused()) { pending = true; return; }   // ein Feld im Fokus wird nicht neu gebaut
+    pending = false;
+    lastDay = today();
+    var frag = document.createDocumentFragment();
+    groups().forEach(function (g) {
+      var s = el('div', 'tag');
+      var kopf = el('div', 'tag-kopf');
+      var links = el('div');
+      links.appendChild(el('div', 'kat', g.name));
+      links.appendChild(el('div', 'meta', g.meta));
+      kopf.appendChild(links);
+      if (g.over) {
+        kopf.appendChild(button('neben', 'Alle auf heute', function () {
+          var t0 = today();
+          g.list.forEach(function (t) { var c = cur(t.id); if (c) put(withDate(c, t0), true); });
+          render();
+        }));
+      }
+      s.appendChild(kopf);
+      if (g.list.length) {
+        var ul = el('ul', 'liste');
+        g.list.forEach(function (t) { ul.appendChild(row(t)); });
+        s.appendChild(ul);
+      } else if (g.empty) {
+        s.appendChild(el('p', 'leer', g.empty));
+      }
+      frag.appendChild(s);
+    });
+    if (!frag.childNodes.length) frag.appendChild(el('p', 'leer', 'Nichts offen.'));
+    $('tage').replaceChildren(frag);
+    showCounts();
+  }
+  document.addEventListener('focusout', function () {
+    if (pending) setTimeout(function () { if (pending && !fieldFocused()) render(); }, 0);
+  });
+
+  /* ---------- Formular und Filter ---------- */
+  function pressed(root, attr, val) {
+    document.querySelectorAll(root + ' button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset[attr] === val ? 'true' : 'false'); });
+  }
+  function setMode(m) {
+    addMode = m; pressed('#wahl', 'w', m);
+    var d = $('datum'); d.hidden = m !== 'datum';
+    if (m === 'datum' && !d.value) d.value = addDays(today(), 2);
+  }
+  function setCat(c) { addCat = c; pressed('#kat', 'k', c); }
+  function setView(v) {
+    view = v; pressed('#ansicht', 'v', v);
+    try { localStorage.setItem(LS_VIEW, v); } catch (e) {}
+    render();
+  }
+  document.querySelectorAll('#ansicht button').forEach(function (b) { b.addEventListener('click', function () { setView(b.dataset.v); }); });
+  function setFilter(f) {
+    filter = f; pressed('#filter', 'f', f);
+    try { localStorage.setItem(LS_FILTER, f); } catch (e) {}
+    setCat(f);                                     // neue Aufgaben folgen der gewählten Kategorie
+    render();
+  }
+  document.querySelectorAll('#wahl button').forEach(function (b) { b.addEventListener('click', function () { setMode(b.dataset.w); }); });
+  document.querySelectorAll('#kat button').forEach(function (b) { b.addEventListener('click', function () { setCat(addCat === b.dataset.k ? '' : b.dataset.k); }); });
+  document.querySelectorAll('#filter button').forEach(function (b) { b.addEventListener('click', function () { setFilter(b.dataset.f); }); });
+  $('neu').addEventListener('input', function () { $('anlegen').disabled = !$('neu').value.trim(); });
+  $('formular').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = $('neu').value.trim();
+    if (!text) return;
+    var rec = $('wdh').value;
+    var date = addMode === 'heute' ? today() : addMode === 'morgen' ? addDays(today(), 1) : addMode === 'datum' ? ($('datum').value || today()) : '';
+    if (rec && !date) date = today();               // Wiederkehrendes braucht einen Starttag
+    put({ id: newId(), text: text, date: date, done: false, doneAt: '', created: Date.now(), cat: addCat, rec: rec,
+      anchor: date ? parse(date).getDate() : 0, note: '', nextId: '', items: [] });
+    $('neu').value = ''; $('anlegen').disabled = true; $('wdh').value = ''; $('neu').focus();
+  });
+
+  function checkDay() { if (lastDay && lastDay !== today()) render(); }
+  document.addEventListener('visibilitychange', checkDay);
+  setInterval(checkDay, 60000);
+
+  try { var f0 = localStorage.getItem(LS_FILTER); if (f0 && CATS.indexOf(f0) >= 0) { filter = f0; pressed('#filter', 'f', f0); setCat(f0); } } catch (e) {}
+  try { var v0 = localStorage.getItem(LS_VIEW); if (v0 && ['heute','morgen','woche','naechste','alle'].indexOf(v0) >= 0) { view = v0; pressed('#ansicht', 'v', v0); } } catch (e) {}
+  standText();
+  render();
+  start();
+})();

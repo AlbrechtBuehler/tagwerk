@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tagwerk</title>
+<meta name="claude:search" content="Tagwerk ist eine schlichte Aufgabenliste für den Alltag: Aufgaben werden nach Tagen gruppiert (überfällig, heute, morgen, die nächsten Tage, später). Man legt Aufgaben mit Tag an, hakt sie ab und verschiebt sie auf heute, morgen oder ein Datum. Dunkel, grau in grau, Schrift Jost, ohne Farbakzent. Ähnlich wie Microsoft To Do mit «Mein Tag».">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#2e3133">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/blatt.css">
+</head>
+<body>
+<main class="fenster">
+  <header class="kopf-seite">
+    <h1 class="wortmarke">Tagwerk</h1>
+    <div class="stand" id="stand" aria-live="polite">LÄDT</div>
+  </header>
+
+  <nav class="wahl klein ansicht" id="ansicht" aria-label="Zeitraum anzeigen">
+    <button type="button" data-v="heute" aria-pressed="true">Heute<span class="zahl">0</span></button>
+    <button type="button" data-v="morgen" aria-pressed="false">Morgen<span class="zahl">0</span></button>
+    <button type="button" data-v="woche" aria-pressed="false">Woche<span class="zahl">0</span></button>
+    <button type="button" data-v="naechste" aria-pressed="false">Nächste<span class="zahl">0</span></button>
+    <button type="button" data-v="alle" aria-pressed="false">Alle<span class="zahl">0</span></button>
+  </nav>
+
+  <nav class="wahl klein filter" id="filter" aria-label="Kategorie anzeigen">
+    <button type="button" data-f="" aria-pressed="true">Alle</button>
+    <button type="button" data-f="Haushalt" aria-pressed="false">Haushalt</button>
+    <button type="button" data-f="Büro" aria-pressed="false">Büro</button>
+    <button type="button" data-f="Finanzen" aria-pressed="false">Finanzen</button>
+    <button type="button" data-f="Freizeit" aria-pressed="false">Freizeit</button>
+    <button type="button" data-f="Meta" aria-pressed="false">Meta</button>
+  </nav>
+
+  <details class="neu-box" id="neubox">
+  <summary>+ Neue Aufgabe</summary>
+  <form class="formular" id="formular" autocomplete="off">
+    <label class="label" for="neu">Neue Aufgabe</label>
+    <div class="eingabe-zeile">
+      <input class="eingabe" id="neu" type="text" placeholder="Was steht an?" enterkeyhint="done" maxlength="200">
+      <button class="los" id="anlegen" type="submit" disabled>Anlegen</button>
+    </div>
+    <span class="label">Für den Tag</span>
+    <div class="wahl" id="wahl" role="group" aria-label="Tag für neue Aufgabe">
+      <button type="button" data-w="heute" aria-pressed="true">Heute</button>
+      <button type="button" data-w="morgen" aria-pressed="false">Morgen</button>
+      <button type="button" data-w="datum" aria-pressed="false">Datum</button>
+      <button type="button" data-w="ohne" aria-pressed="false">Ohne Tag</button>
+      <input class="datum" id="datum" type="date" hidden aria-label="Datum der neuen Aufgabe">
+    </div>
+    <span class="label">Kategorie</span>
+    <div class="wahl klein" id="kat" role="group" aria-label="Kategorie der neuen Aufgabe">
+      <button type="button" data-k="Haushalt" aria-pressed="false">Haushalt</button>
+      <button type="button" data-k="Büro" aria-pressed="false">Büro</button>
+      <button type="button" data-k="Finanzen" aria-pressed="false">Finanzen</button>
+      <button type="button" data-k="Freizeit" aria-pressed="false">Freizeit</button>
+      <button type="button" data-k="Meta" aria-pressed="false">Meta</button>
+    </div>
+    <label class="label" for="wdh">Wiederholung</label>
+    <select class="auswahl" id="wdh">
+      <option value="">Nie</option>
+      <option value="d">Täglich</option>
+      <option value="w">Werktags</option>
+      <option value="1w">Wöchentlich</option>
+      <option value="2w">Alle 2 Wochen</option>
+      <option value="m">Monatlich</option>
+      <option value="y">Jährlich</option>
+    </select>
+  </form>
+  </details>
+
+  <section id="tage" aria-label="Aufgaben nach Tagen"></section>
+
+  <footer class="fuss">
+    <div class="meta" id="fuss">Erledigtes aus vergangenen Tagen wird ausgeblendet.</div>
+  </footer>
+</main>
+
+<script src="js/tagwerk.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
