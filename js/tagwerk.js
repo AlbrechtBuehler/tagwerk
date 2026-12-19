@@ -347,8 +347,10 @@
     list.forEach(function (t, n) { var c = cur(t.id); if (c && c.pos !== n) put(Object.assign({}, c, { pos: n }), true); });
     render();
   }
-  function row(t) {
+  function row(t, g) {
     var li = el('li', 'zeile' + (t.done ? ' erledigt' : '') + (sel === t.id ? ' offen-sel' : ''));
+    li.dataset.id = t.id;
+    if (!t.done && g.key !== 'later') li.dataset.drag = '1';   // «Später» ist nach Datum geordnet
     var kopf = el('div', 'zeile-kopf');
     var kreis = button('kreis', '', function () { toggleDone(t.id); },
       { 'aria-label': t.done ? 'Wieder öffnen: ' + t.text : 'Abhaken: ' + t.text });
@@ -367,7 +369,7 @@
     return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('tage').contains(a));
   }
   function render() {
-    if (fieldFocused()) { pending = true; return; }   // ein Feld im Fokus wird nicht neu gebaut
+    if (fieldFocused() || drag) { pending = true; return; }   // ein Feld im Fokus oder eine gezogene Zeile wird nicht neu gebaut
     pending = false;
     lastDay = today();
     var frag = document.createDocumentFragment();
@@ -388,7 +390,7 @@
       s.appendChild(kopf);
       if (g.list.length) {
         var ul = el('ul', 'liste');
-        g.list.forEach(function (t) { ul.appendChild(row(t)); });
+        g.list.forEach(function (t) { ul.appendChild(row(t, g)); });
         s.appendChild(ul);
       } else if (g.empty) {
         s.appendChild(el('p', 'leer', g.empty));
@@ -402,6 +404,91 @@
   document.addEventListener('focusout', function () {
     if (pending) setTimeout(function () { if (pending && !fieldFocused()) render(); }, 0);
   });
+
+  /* ---------- Ziehen (19.12.2026) ----------
+     Finger: Zeile kurz gedrückt halten, dann ziehen. Maus: Zeile packen und ziehen.
+     Nur innerhalb einer Gruppe, nur offene Aufgaben; ↑ ↓ im Bearbeiten bleiben als Rückfall. */
+  var drag = null, press = null, eatClick = false;
+  var HOLD = 380, SLOP = 8;
+  function dragRow(target) {
+    if (!target.closest || !target.closest('.zeile-kopf')) return null;
+    var li = target.closest('.zeile');
+    return li && li.dataset.drag ? li : null;
+  }
+  function begin(li, clientY) {
+    var ul = li.parentNode;
+    var rows = Array.prototype.filter.call(ul.children, function (r) { return r.dataset.drag; });
+    if (rows.length < 2) return false;
+    var sy = window.scrollY;
+    drag = { li: li, rows: rows, from: rows.indexOf(li), to: rows.indexOf(li), y0: clientY + sy, cy: clientY, h: li.offsetHeight,
+      mids: rows.map(function (r) { var b = r.getBoundingClientRect(); return b.top + b.height / 2 + sy; }) };
+    li.classList.add('zieht'); ul.classList.add('beim-ziehen'); document.body.classList.add('am-ziehen');
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+    requestAnimationFrame(edgeScroll);
+    return true;
+  }
+  function update(clientY) {
+    var d = drag; if (!d) return;
+    d.cy = clientY;
+    var dy = clientY + window.scrollY - d.y0, c = d.mids[d.from] + dy, to = d.from, n = d.rows.length;
+    while (to + 1 < n && c > d.mids[to + 1]) to++;
+    while (to - 1 >= 0 && c < d.mids[to - 1]) to--;
+    d.to = to;
+    d.li.style.transform = 'translateY(' + dy + 'px)';
+    d.rows.forEach(function (r, i) {
+      if (i === d.from) return;
+      var s = d.from < i && i <= to ? -d.h : to <= i && i < d.from ? d.h : 0;
+      r.style.transform = s ? 'translateY(' + s + 'px)' : '';
+    });
+  }
+  function edgeScroll() {
+    if (!drag) return;
+    var e = 64, v = drag.cy < e ? -(e - drag.cy) / 4 : drag.cy > innerHeight - e ? (drag.cy - innerHeight + e) / 4 : 0;
+    if (v) { window.scrollBy(0, v); update(drag.cy); }
+    requestAnimationFrame(edgeScroll);
+  }
+  function finish() {
+    var d = drag; if (!d) return;
+    drag = null;
+    eatClick = true; setTimeout(function () { eatClick = false; }, 60);
+    d.rows.forEach(function (r) { r.style.transform = ''; });
+    d.li.classList.remove('zieht'); d.li.parentNode.classList.remove('beim-ziehen'); document.body.classList.remove('am-ziehen');
+    if (d.to !== d.from) {
+      var order = d.rows.slice(); order.splice(d.to, 0, order.splice(d.from, 1)[0]);
+      order.forEach(function (r, n) { var c = cur(r.dataset.id); if (c && c.pos !== n) put(Object.assign({}, c, { pos: n }), true); });
+    }
+    render();
+  }
+  function cancelPress() { if (press) { clearTimeout(press.timer); press = null; } }
+  var tage = $('tage');
+  tage.addEventListener('touchstart', function (e) {
+    cancelPress();
+    if (drag || e.touches.length !== 1) return;
+    var li = dragRow(e.target); if (!li) return;
+    var t0 = e.touches[0];
+    press = { li: li, x: t0.clientX, y: t0.clientY, timer: setTimeout(function () {
+      if (press && press.li === li) { var y = press.y; press = null; begin(li, y); }
+    }, HOLD) };
+  }, { passive: true });
+  tage.addEventListener('touchmove', function (e) {
+    var t0 = e.touches[0];
+    if (drag) { e.preventDefault(); update(t0.clientY); return; }
+    if (press && (Math.abs(t0.clientX - press.x) > SLOP || Math.abs(t0.clientY - press.y) > SLOP)) cancelPress();
+  }, { passive: false });
+  tage.addEventListener('touchend', function (e) { cancelPress(); if (drag) { e.preventDefault(); finish(); } });
+  tage.addEventListener('touchcancel', function () { cancelPress(); finish(); });
+  tage.addEventListener('contextmenu', function (e) { if (dragRow(e.target)) e.preventDefault(); });
+  var mouse = null;
+  tage.addEventListener('mousedown', function (e) {
+    if (e.button !== 0 || drag) return;
+    var li = dragRow(e.target); if (li) mouse = { li: li, y: e.clientY };
+  });
+  document.addEventListener('mousemove', function (e) {
+    if (drag && mouse) { e.preventDefault(); update(e.clientY); return; }
+    if (mouse && Math.abs(e.clientY - mouse.y) > 5) { if (!begin(mouse.li, mouse.y)) { mouse = null; return; } update(e.clientY); }
+  });
+  document.addEventListener('mouseup', function () { if (mouse) { mouse = null; finish(); } });
+  document.addEventListener('click', function (e) { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
 
   /* ---------- Formular und Filter ---------- */
   function pressed(root, attr, val) {

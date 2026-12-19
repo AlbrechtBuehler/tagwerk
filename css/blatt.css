@@ -130,3 +130,10 @@ textarea, select { font: inherit; border-radius: 0; }
 .loeschen:hover { color: var(--sek); }
 .bereich .wahl.klein { gap: 0 14px; }
 .bereich .wahl.klein button { min-height: 40px; letter-spacing: 0.1em; }
+
+/* Ziehen (19.12.2026): Zeile gedrückt halten und ziehen */
+.zeile-kopf { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.beim-ziehen .zeile { transition: transform 0.15s ease; }
+.zeile.zieht { position: relative; z-index: 5; transition: none; background: var(--grund); outline: 1px solid var(--rStark); }
+.zeile.zieht .text { color: var(--tinte); }
+.am-ziehen, .am-ziehen * { cursor: grabbing !important; }
