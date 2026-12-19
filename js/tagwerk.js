@@ -428,6 +428,10 @@
   document.querySelectorAll('#wahl button').forEach(function (b) { b.addEventListener('click', function () { setMode(b.dataset.w); }); });
   document.querySelectorAll('#kat button').forEach(function (b) { b.addEventListener('click', function () { setCat(addCat === b.dataset.k ? '' : b.dataset.k); }); });
   document.querySelectorAll('#filter button').forEach(function (b) { b.addEventListener('click', function () { setFilter(b.dataset.f); }); });
+  document.addEventListener('click', function (e) {          // Tippen ausserhalb schliesst das Erfassen-Fenster
+    var box = $('neubox');
+    if (box.open && !box.contains(e.target)) box.open = false;
+  });
   $('neu').addEventListener('input', function () { $('anlegen').disabled = !$('neu').value.trim(); });
   $('formular').addEventListener('submit', function (e) {
     e.preventDefault();
