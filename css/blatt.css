@@ -137,3 +137,42 @@ textarea, select { font: inherit; border-radius: 0; }
 .zeile.zieht { position: relative; z-index: 5; transition: none; background: var(--grund); outline: 1px solid var(--rStark); }
 .zeile.zieht .text { color: var(--tinte); }
 .am-ziehen, .am-ziehen * { cursor: grabbing !important; }
+
+/* Abgleich (19.12.2026): Stand oben rechts öffnet die Einstellungen */
+button.stand { min-height: 44px; padding: 0; cursor: pointer; }
+button.stand:hover { color: var(--tinte); }
+.dlg {
+  background: var(--grund); color: var(--ruhig); border: 1px solid var(--rStark); padding: 26px 24px 18px;
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto;
+}
+.dlg::backdrop { background: rgba(0, 0, 0, 0.55); }
+.dlg .kat { margin: 0 0 14px; }
+.dsatz { margin: 0 0 6px; font-size: 14px; font-weight: 300; color: var(--sek); line-height: 1.45; }
+.eingabe.klein { display: block; width: 100%; font-size: 16px; font-weight: 300; padding: 6px 0; }
+#s-info { margin: 18px 0 0; }
+.dlg-fuss { margin-top: 18px; align-items: center; }
+.dlg-fuss .loeschen { margin-left: auto; }
+
+/* Desktop (19.12.2026): links Zeitraum, Filter und Erfassen; rechts die Liste */
+@media (min-width: 980px) {
+  .fenster {
+    max-width: 1180px; display: grid; grid-template-columns: 320px minmax(0, 1fr); column-gap: 56px;
+    grid-template-rows: auto auto auto auto 1fr; align-content: start;
+  }
+  .kopf-seite, .ansicht, .filter, .neu-box, .fuss { grid-column: 1; }
+  #tage { grid-column: 2; grid-row: 1 / 6; }
+  .fuss { grid-row: 5; align-self: end; }
+  .ansicht { flex-direction: column; align-items: stretch; padding: 0 0 14px; border-top: 1px solid var(--rStark); }
+  .ansicht button { flex-direction: row; justify-content: space-between; align-items: baseline; min-height: 40px; padding: 0;
+    text-transform: uppercase; letter-spacing: 0.22em; font-size: 11px; border-bottom: 1px solid var(--rLeise); }
+  .ansicht button[aria-pressed="true"] { font-size: 12px; }
+  .filter { flex-direction: column; align-items: flex-start; gap: 0; padding: 0 0 14px; }
+  .filter button { min-height: 34px; }
+  .neu-box summary { display: none; }
+  .neu-box { border-top: 1px solid var(--rStark); margin: 0; }
+  .formular { border-top: 0; padding-top: 0; }
+  .eingabe-zeile { flex-direction: column; align-items: stretch; }
+  #formular > .eingabe-zeile .eingabe { font-size: 22px; }
+  #tage .tag:first-child .tag-kopf { padding-top: 0; border-top: 0; }
+  .text { font-size: 16px; }
+}

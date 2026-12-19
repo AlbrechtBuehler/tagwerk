@@ -6,7 +6,8 @@
   'use strict';
 
   var $ = function (id) { return document.getElementById(id); };
-  var LS_KEY = 'tagwerk.v1', LS_FILTER = 'tagwerk.filter';
+  var LS_KEY = 'tagwerk.v1', LS_FILTER = 'tagwerk.filter', LS_GONE = 'tagwerk.gone', LS_SYNC = 'tagwerk.sync';
+  var gone = {};                                   // gelöschte Aufgaben: id -> Zeitpunkt
   var CATS = ['Haushalt', 'Büro', 'Finanzen', 'Freizeit', 'Meta'];
   var REC = { d: 'Täglich', w: 'Werktags', '1w': 'Wöchentlich', '2w': 'Alle 2 Wochen', m: 'Monatlich', y: 'Jährlich' };
 
@@ -63,42 +64,52 @@
       id: id, text: String(v.text || ''), date: v.date || '', done: !!v.done, doneAt: v.doneAt || '', created: v.created || 0,
       cat: CATS.indexOf(v.cat) >= 0 ? v.cat : '', rec: REC[v.rec] ? v.rec : '', anchor: v.anchor || 0,
       note: typeof v.note === 'string' ? v.note : '', nextId: v.nextId || '', pos: typeof v.pos === 'number' ? v.pos : null,
-      items: Array.isArray(v.items) ? v.items.map(function (x) { return { t: String((x && x.t) || ''), d: !!(x && x.d) }; }) : []
+      items: Array.isArray(v.items) ? v.items.map(function (x) { return { t: String((x && x.t) || ''), d: !!(x && x.d) }; }) : [],
+      upd: typeof v.upd === 'number' ? v.upd : 0
     };
   }
   function clean(t) {
     return { text: t.text, date: t.date || '', done: !!t.done, doneAt: t.doneAt || '', created: t.created, cat: t.cat || '', rec: t.rec || '',
-      anchor: t.anchor || 0, note: t.note || '', nextId: t.nextId || '', pos: typeof t.pos === 'number' ? t.pos : null, items: t.items || [] };
+      anchor: t.anchor || 0, note: t.note || '', nextId: t.nextId || '', pos: typeof t.pos === 'number' ? t.pos : null, items: t.items || [],
+      upd: t.upd || 0 };
   }
   function loadLocal() {
     try {
       var a = JSON.parse(localStorage.getItem(LS_KEY) || '[]');
       tasks = new Map(a.map(function (t) { return [t.id, norm(t.id, t)]; }));
     } catch (e) { tasks = new Map(); }
+    try { gone = JSON.parse(localStorage.getItem(LS_GONE) || '{}') || {}; } catch (e) { gone = {}; }
   }
-  function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(Array.from(tasks.values()))); } catch (e) {} }
+  function saveLocal() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(Array.from(tasks.values()))); localStorage.setItem(LS_GONE, JSON.stringify(gone)); } catch (e) {}
+  }
   function put(t, quiet) {
+    t = Object.assign({}, t, { upd: Date.now() });   // Zeitpunkt der letzten Änderung: entscheidet beim Abgleich
     tasks.set(t.id, t);
     if (!quiet) render();
     if (mode === 'konto') {
       db.doc(base + '/' + t.id).set(clean(t)).catch(function () { setStand('SPEICHERN FEHLGESCHLAGEN'); });
-    } else { saveLocal(); }
+    } else { saveLocal(); soon(); }
   }
   function remove(id) {
     tasks.delete(id);
+    gone[id] = Date.now();                          // Grabstein, damit die Löschung auch auf dem anderen Gerät ankommt
     if (sel === id) sel = null;
     render();
     if (mode === 'konto') {
       db.doc(base + '/' + id).delete().catch(function () { setStand('LÖSCHEN FEHLGESCHLAGEN'); });
-    } else { saveLocal(); }
+    } else { saveLocal(); soon(); }
   }
   function setStand(s) { $('stand').textContent = s; }
-  function standText() { setStand(mode === 'konto' ? 'IM KONTO GESPEICHERT' : mode === 'lokal' ? 'NUR AUF DIESEM GERÄT' : 'LÄDT'); }
+  function standText() {
+    if (mode === 'lokal' && syncOn()) { setStand(syncMsg); return; }
+    setStand(mode === 'konto' ? 'IM KONTO GESPEICHERT' : mode === 'lokal' ? 'NUR AUF DIESEM GERÄT' : 'LÄDT');
+  }
   function cur(id) { return tasks.get(id); }
 
   function goLocal() {
     if (mode === 'konto') return;
-    mode = 'lokal'; loadLocal(); standText(); render();
+    mode = 'lokal'; loadLocal(); standText(); render(); sync();
   }
   async function start() {
     var timer = setTimeout(goLocal, 10000);
@@ -117,6 +128,120 @@
       }, function () { clearTimeout(timer); goLocal(); });
     } catch (e) { clearTimeout(timer); goLocal(); }
   }
+
+  /* ---------- Abgleich über ein privates GitHub-Repo (19.12.2026) ----------
+     Wie bei GÄPP: eine JSON-Datei im privaten Repo, Adresse und Token bleiben im Browser.
+     Anders als GÄPP wird pro Aufgabe zusammengeführt statt ganze Stände ersetzt: jede Aufgabe trägt
+     den Zeitpunkt ihrer letzten Änderung (upd), die jüngere Fassung gewinnt. Gelöschtes bleibt
+     als Grabstein (gone) 90 Tage in der Datei, damit es nicht vom anderen Gerät zurückkommt.
+     So gehen Änderungen auf Handy und PC nicht verloren, auch wenn beide offline gearbeitet haben. */
+  var SYNC_VOR = { repo: '', pfad: 'tagwerk-daten.json', zweig: 'main', token: '' };
+  var syncMsg = 'NUR AUF DIESEM GERÄT', syncBusy = false, syncAgain = false, syncTimer = null, syncDetail = '';
+  function syncConf() {
+    try { return Object.assign({}, SYNC_VOR, JSON.parse(localStorage.getItem(LS_SYNC) || '{}')); } catch (e) { return Object.assign({}, SYNC_VOR); }
+  }
+  function syncOn() { var c = syncConf(); return !!(c.repo && c.token); }
+  function setSync(msg, detail) { syncMsg = msg; if (detail != null) syncDetail = detail; if (mode === 'lokal') standText(); }
+  function soon() { if (!syncOn()) return; clearTimeout(syncTimer); syncTimer = setTimeout(sync, 1500); }
+  function b64dec(b) { return new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\n/g, '')), function (c) { return c.charCodeAt(0); })); }
+  function b64enc(t) {
+    var by = new TextEncoder().encode(t), bin = '';
+    for (var i = 0; i < by.length; i += 0x8000) bin += String.fromCharCode.apply(null, by.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function apiUrl(c) { return 'https://api.github.com/repos/' + c.repo.trim() + '/contents/' + encodeURIComponent(c.pfad).replace(/%2F/g, '/'); }
+  function hdr(c) { return { Authorization: 'Bearer ' + c.token.trim(), Accept: 'application/vnd.github+json' }; }
+  async function holen(c) {
+    var a = await fetch(apiUrl(c) + '?ref=' + encodeURIComponent(c.zweig), { cache: 'no-store', headers: hdr(c) });
+    if (a.status === 404) return { data: null, sha: null };
+    if (!a.ok) throw new Error('HTTP ' + a.status);
+    var j = await a.json();
+    return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
+  }
+  function pruneGone(g) {
+    var cut = Date.now() - 90 * 864e5, o = {};
+    Object.keys(g).forEach(function (k) { if (g[k] > cut) o[k] = g[k]; });
+    return o;
+  }
+  function stand(list, g) {                         // vergleichbarer Abdruck eines Stands
+    var a = list.map(function (t) { var c = clean(t); c.id = t.id; return c; }).sort(function (x, y) { return x.id < y.id ? -1 : 1; });
+    var gg = {}; Object.keys(g).sort().forEach(function (k) { gg[k] = g[k]; });
+    return { tasks: a, gone: gg };
+  }
+  function zusammen(remote) {                       // remote in den lokalen Stand mischen; true, wenn sich lokal etwas änderte
+    var changed = false, rg = (remote && remote.gone) || {};
+    Object.keys(rg).forEach(function (id) { if (!(gone[id] >= rg[id])) gone[id] = rg[id]; });
+    ((remote && remote.tasks) || []).forEach(function (v) {
+      if (!v || !v.id || typeof v.text !== 'string') return;
+      var r = norm(v.id, v), l = tasks.get(r.id);
+      if (gone[r.id] && gone[r.id] >= r.upd) return;
+      if (!l || r.upd > l.upd) { tasks.set(r.id, r); changed = true; }
+    });
+    tasks.forEach(function (t, id) { if (gone[id] && gone[id] >= t.upd) { tasks.delete(id); changed = true; } });
+    gone = pruneGone(gone);
+    return changed;
+  }
+  async function sync() {
+    if (mode !== 'lokal' || !syncOn()) return;
+    if (syncBusy) { syncAgain = true; return; }
+    if (!navigator.onLine) { setSync('OFFLINE · ABGLEICH SPÄTER'); return; }
+    syncBusy = true; syncAgain = false; clearTimeout(syncTimer);
+    var c = syncConf();
+    setSync('GLEICHT AB …');
+    try {
+      for (var versuch = 0; versuch < 3; versuch++) {
+        var r = await holen(c);
+        if (r.data && zusammen(r.data)) { saveLocal(); render(); }
+        var mine = stand(Array.from(tasks.values()), gone);
+        var theirs = r.data ? stand(((r.data.tasks) || []).filter(function (v) { return v && v.id && typeof v.text === 'string'; })
+          .map(function (v) { return norm(v.id, v); }), r.data.gone || {}) : null;
+        if (theirs && JSON.stringify(mine) === JSON.stringify(theirs)) break;
+        var body = { version: 1, app: 'Tagwerk', geaendert: new Date().toISOString(), tasks: mine.tasks, gone: mine.gone };
+        var a = await fetch(apiUrl(c), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hdr(c)),
+          body: JSON.stringify({ message: 'Tagwerk ' + new Date().toLocaleString('de-CH'), content: b64enc(JSON.stringify(body, null, 1)),
+            branch: c.zweig, sha: r.sha || undefined }) });
+        if (a.status === 409 || a.status === 422) continue;   // jemand war schneller: neu holen und noch einmal mischen
+        if (!a.ok) throw new Error('HTTP ' + a.status);
+        break;
+      }
+      var z = new Date();
+      setSync('ABGEGLICHEN ' + pad(z.getHours()) + ':' + pad(z.getMinutes()), 'Zuletzt abgeglichen um ' + z.toLocaleTimeString('de-CH') + '.');
+    } catch (e) {
+      var m = String(e && e.message || e);
+      setSync('ABGLEICH MISSLANG', /401|403/.test(m) ? 'Token ungültig oder ohne Schreibrecht (' + m + ').' : /404/.test(m) ? 'Repo nicht gefunden (' + m + ').' : 'Fehler: ' + m);
+    }
+    syncBusy = false;
+    if (syncAgain) sync();
+  }
+  window.addEventListener('online', function () { sync(); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') sync(); });
+  setInterval(function () { if (document.visibilityState === 'visible') sync(); }, 120000);
+
+  /* Einstellungen: Tippen auf den Stand oben rechts */
+  function syncDialog() {
+    var d = $('syncdlg'), c = syncConf();
+    $('s-repo').value = c.repo; $('s-token').value = c.token; $('s-pfad').value = c.pfad;
+    $('s-info').textContent = syncOn() ? (syncDetail || syncMsg) : 'Nicht verbunden. Die Aufgaben liegen nur in diesem Browser.';
+    $('s-trennen').hidden = !syncOn();
+    if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+  $('stand').addEventListener('click', function () { if (mode === 'lokal') syncDialog(); });
+  $('s-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var c = syncConf();
+    c.repo = $('s-repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
+    c.token = $('s-token').value.trim(); c.pfad = $('s-pfad').value.trim() || SYNC_VOR.pfad;
+    try { localStorage.setItem(LS_SYNC, JSON.stringify(c)); } catch (x) {}
+    $('syncdlg').close();
+    sync();
+  });
+  $('s-trennen').addEventListener('click', function () {
+    var c = syncConf(); c.token = '';
+    try { localStorage.setItem(LS_SYNC, JSON.stringify(c)); } catch (x) {}
+    $('syncdlg').close(); setSync('NUR AUF DIESEM GERÄT', '');
+    standText();
+  });
+  $('s-zu').addEventListener('click', function () { $('syncdlg').close(); });
 
   /* ---------- Anzeige ---------- */
   function el(tag, cls, text) {
@@ -515,9 +640,13 @@
   document.querySelectorAll('#wahl button').forEach(function (b) { b.addEventListener('click', function () { setMode(b.dataset.w); }); });
   document.querySelectorAll('#kat button').forEach(function (b) { b.addEventListener('click', function () { setCat(addCat === b.dataset.k ? '' : b.dataset.k); }); });
   document.querySelectorAll('#filter button').forEach(function (b) { b.addEventListener('click', function () { setFilter(b.dataset.f); }); });
+  var breit = window.matchMedia('(min-width: 980px)');      // Desktop: Erfassen steht immer offen in der linken Spalte
+  function breiteAnpassen() { if (breit.matches) $('neubox').open = true; }
+  if (breit.addEventListener) breit.addEventListener('change', breiteAnpassen);
+  breiteAnpassen();
   document.addEventListener('click', function (e) {          // Tippen ausserhalb schliesst das Erfassen-Fenster
     var box = $('neubox');
-    if (box.open && !box.contains(e.target)) box.open = false;
+    if (!breit.matches && box.open && !box.contains(e.target)) box.open = false;
   });
   $('neu').addEventListener('input', function () { $('anlegen').disabled = !$('neu').value.trim(); });
   $('formular').addEventListener('submit', function (e) {
@@ -529,7 +658,7 @@
     if (rec && !date) date = today();               // Wiederkehrendes braucht einen Starttag
     put({ id: newId(), text: text, date: date, done: false, doneAt: '', created: Date.now(), cat: addCat, rec: rec,
       anchor: date ? parse(date).getDate() : 0, note: '', nextId: '', items: [] });
-    $('neu').value = ''; $('anlegen').disabled = true; $('wdh').value = ''; $('neu').blur(); $('neubox').open = false;
+    $('neu').value = ''; $('anlegen').disabled = true; $('wdh').value = ''; if (breit.matches) { $('neu').focus(); } else { $('neu').blur(); $('neubox').open = false; }
   });
 
   function checkDay() { if (lastDay && lastDay !== today()) render(); }

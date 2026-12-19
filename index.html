@@ -16,7 +16,7 @@
 <main class="fenster">
   <header class="kopf-seite">
     <h1 class="wortmarke">Tagwerk</h1>
-    <div class="stand" id="stand" aria-live="polite">LÄDT</div>
+    <button type="button" class="stand" id="stand" aria-live="polite" title="Abgleich mit dem privaten Repo einrichten">LÄDT</button>
   </header>
 
   <nav class="wahl klein ansicht" id="ansicht" aria-label="Zeitraum anzeigen">
@@ -75,8 +75,27 @@
 
   <section id="tage" aria-label="Aufgaben nach Tagen"></section>
 
+  <dialog class="dlg" id="syncdlg" aria-labelledby="s-titel">
+    <form id="s-form" autocomplete="off">
+      <h2 class="kat" id="s-titel">Abgleich</h2>
+      <p class="dsatz">Tagwerk hält die Aufgaben in einer Datei im privaten GitHub-Repo, damit Handy und PC denselben Stand haben. Adresse und Token bleiben in diesem Browser.</p>
+      <label class="label" for="s-repo">Repo</label>
+      <input class="eingabe klein" id="s-repo" type="text" placeholder="AlbrechtBuehler/tagwerk-data" spellcheck="false" autocapitalize="off">
+      <label class="label" for="s-token">Token</label>
+      <input class="eingabe klein" id="s-token" type="password" placeholder="github_pat_…" spellcheck="false" autocapitalize="off" autocomplete="off">
+      <label class="label" for="s-pfad">Datei</label>
+      <input class="eingabe klein" id="s-pfad" type="text" spellcheck="false" autocapitalize="off">
+      <p class="meta" id="s-info"></p>
+      <div class="panel-knoepfe dlg-fuss">
+        <button class="los" type="submit">Verbinden</button>
+        <button class="neben" type="button" id="s-zu">Schliessen</button>
+        <button class="loeschen" type="button" id="s-trennen">Trennen</button>
+      </div>
+    </form>
+  </dialog>
+
   <footer class="fuss">
-    <div class="meta" id="fuss">Erledigtes aus vergangenen Tagen wird ausgeblendet. Reihenfolge ändern: Aufgabe gedrückt halten und ziehen.</div>
+    <div class="meta" id="fuss">Erledigtes aus vergangenen Tagen wird ausgeblendet. Reihenfolge ändern: Aufgabe gedrückt halten und ziehen. Abgleich einrichten: oben rechts auf den Stand tippen.</div>
   </footer>
 </main>
 
