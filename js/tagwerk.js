@@ -55,20 +55,20 @@
     do { n = step(n, t); i++; } while (n <= t0 && i < 800);
     return n;
   }
-  function withDate(t, date) { return Object.assign({}, t, { date: date, anchor: date ? parse(date).getDate() : 0 }); }
+  function withDate(t, date) { return Object.assign({}, t, { date: date, anchor: date ? parse(date).getDate() : 0, pos: null }); }
 
   /* ---------- Speicher ---------- */
   function norm(id, v) {
     return {
       id: id, text: String(v.text || ''), date: v.date || '', done: !!v.done, doneAt: v.doneAt || '', created: v.created || 0,
       cat: CATS.indexOf(v.cat) >= 0 ? v.cat : '', rec: REC[v.rec] ? v.rec : '', anchor: v.anchor || 0,
-      note: typeof v.note === 'string' ? v.note : '', nextId: v.nextId || '',
+      note: typeof v.note === 'string' ? v.note : '', nextId: v.nextId || '', pos: typeof v.pos === 'number' ? v.pos : null,
       items: Array.isArray(v.items) ? v.items.map(function (x) { return { t: String((x && x.t) || ''), d: !!(x && x.d) }; }) : []
     };
   }
   function clean(t) {
     return { text: t.text, date: t.date || '', done: !!t.done, doneAt: t.doneAt || '', created: t.created, cat: t.cat || '', rec: t.rec || '',
-      anchor: t.anchor || 0, note: t.note || '', nextId: t.nextId || '', items: t.items || [] };
+      anchor: t.anchor || 0, note: t.note || '', nextId: t.nextId || '', pos: typeof t.pos === 'number' ? t.pos : null, items: t.items || [] };
   }
   function loadLocal() {
     try {
@@ -133,7 +133,7 @@
   }
   function sortTasks(a, b) {
     if (a.done !== b.done) return a.done ? 1 : -1;
-    return (a.created || 0) - (b.created || 0);
+    return (a.pos != null ? a.pos : a.created || 0) - (b.pos != null ? b.pos : b.created || 0);   // von Hand verschoben (pos) oder nach Erfassung
   }
   function cnt(n) { return n + (n === 1 ? ' AUFGABE' : ' AUFGABEN'); }
 
@@ -302,6 +302,12 @@
     });
     p.appendChild(s);
 
+    p.appendChild(el('span', 'label', 'Reihenfolge'));
+    var rk = el('div', 'panel-knoepfe');
+    rk.appendChild(button('neben', 'Nach oben', function () { move(id, -1); }));
+    rk.appendChild(button('neben', 'Nach unten', function () { move(id, 1); }));
+    p.appendChild(rk);
+
     p.appendChild(el('span', 'label', 'Tag'));
     var k = el('div', 'panel-knoepfe');
     k.appendChild(button('neben', 'Heute', function () { var c = cur(id); if (c) put(withDate(c, today())); }));
@@ -321,6 +327,15 @@
     return p;
   }
 
+  function move(id, dir) {            // innerhalb der Gruppe um eine Stelle verschieben
+    var g = groups().filter(function (x) { return x.list.some(function (t) { return t.id === id; }); })[0];
+    if (!g || g.key === 'later') return;   // «Später» ist nach Datum geordnet
+    var list = g.list.slice(), i = list.findIndex(function (t) { return t.id === id; }), j = i + dir;
+    if (j < 0 || j >= list.length || list[j].done || list[i].done) return;
+    var tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+    list.forEach(function (t, n) { var c = cur(t.id); if (c && c.pos !== n) put(Object.assign({}, c, { pos: n }), true); });
+    render();
+  }
   function row(t) {
     var li = el('li', 'zeile' + (t.done ? ' erledigt' : '') + (sel === t.id ? ' offen-sel' : ''));
     var kopf = el('div', 'zeile-kopf');
@@ -412,7 +427,7 @@
     if (rec && !date) date = today();               // Wiederkehrendes braucht einen Starttag
     put({ id: newId(), text: text, date: date, done: false, doneAt: '', created: Date.now(), cat: addCat, rec: rec,
       anchor: date ? parse(date).getDate() : 0, note: '', nextId: '', items: [] });
-    $('neu').value = ''; $('anlegen').disabled = true; $('wdh').value = ''; $('neu').focus();
+    $('neu').value = ''; $('anlegen').disabled = true; $('wdh').value = ''; $('neu').blur(); $('neubox').open = false;
   });
 
   function checkDay() { if (lastDay && lastDay !== today()) render(); }
