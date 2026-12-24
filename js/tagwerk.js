@@ -16,6 +16,7 @@
   var sel = null, delArm = null;
   var addMode = 'heute', addCat = '', filter = '', view = 'heute', LS_VIEW = 'tagwerk.view';
   var pending = false, lastDay = '';
+  var gewohnheiten = null;                         // meldet sich über Tagwerk.anmelden an (js/gewohnheiten.js)
 
   /* ---------- Datum ---------- */
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -181,6 +182,22 @@
     gone = pruneGone(gone);
     return changed;
   }
+  /* Eine Datei holen, mischen und bei Unterschied zurückschreiben. q: mischen(data), meins(), ihres(data), leer() (optional) */
+  async function dateiAbgleichen(c, q) {
+    for (var versuch = 0; versuch < 3; versuch++) {
+      var r = await holen(c);
+      if (r.data) q.mischen(r.data);
+      var mine = q.meins();
+      if (r.data ? JSON.stringify(mine) === JSON.stringify(q.ihres(r.data)) : q.leer && q.leer()) return;
+      var body = Object.assign({ version: 1, app: 'Tagwerk', geaendert: new Date().toISOString() }, mine);
+      var a = await fetch(apiUrl(c), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hdr(c)),
+        body: JSON.stringify({ message: 'Tagwerk ' + new Date().toLocaleString('de-CH'), content: b64enc(JSON.stringify(body, null, 1)),
+          branch: c.zweig, sha: r.sha || undefined }) });
+      if (a.status === 409 || a.status === 422) continue;   // jemand war schneller: neu holen und noch einmal mischen
+      if (!a.ok) throw new Error('HTTP ' + a.status);
+      return;
+    }
+  }
   async function sync() {
     if (mode !== 'lokal' || !syncOn()) return;
     if (syncBusy) { syncAgain = true; return; }
@@ -189,21 +206,16 @@
     var c = syncConf();
     setSync('GLEICHT AB …');
     try {
-      for (var versuch = 0; versuch < 3; versuch++) {
-        var r = await holen(c);
-        if (r.data && zusammen(r.data)) { saveLocal(); render(); }
-        var mine = stand(Array.from(tasks.values()), gone);
-        var theirs = r.data ? stand(((r.data.tasks) || []).filter(function (v) { return v && v.id && typeof v.text === 'string'; })
-          .map(function (v) { return norm(v.id, v); }), r.data.gone || {}) : null;
-        if (theirs && JSON.stringify(mine) === JSON.stringify(theirs)) break;
-        var body = { version: 1, app: 'Tagwerk', geaendert: new Date().toISOString(), tasks: mine.tasks, gone: mine.gone };
-        var a = await fetch(apiUrl(c), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hdr(c)),
-          body: JSON.stringify({ message: 'Tagwerk ' + new Date().toLocaleString('de-CH'), content: b64enc(JSON.stringify(body, null, 1)),
-            branch: c.zweig, sha: r.sha || undefined }) });
-        if (a.status === 409 || a.status === 422) continue;   // jemand war schneller: neu holen und noch einmal mischen
-        if (!a.ok) throw new Error('HTTP ' + a.status);
-        break;
-      }
+      await dateiAbgleichen(c, {
+        mischen: function (data) { if (zusammen(data)) { saveLocal(); render(); } },
+        meins: function () { return stand(Array.from(tasks.values()), gone); },
+        ihres: function (data) {
+          return stand((data.tasks || []).filter(function (v) { return v && v.id && typeof v.text === 'string'; })
+            .map(function (v) { return norm(v.id, v); }), data.gone || {});
+        }
+      });
+      // Gewohnheiten liegen in einer eigenen Datei neben den Aufgaben (js/gewohnheiten.js)
+      if (gewohnheiten) await dateiAbgleichen(Object.assign({}, c, { pfad: c.pfad.replace(/[^\/]*$/, 'gewohnheiten.json') }), gewohnheiten);
       var z = new Date();
       setSync('ABGEGLICHEN ' + pad(z.getHours()) + ':' + pad(z.getMinutes()), 'Zuletzt abgeglichen um ' + z.toLocaleTimeString('de-CH') + '.');
     } catch (e) {
@@ -525,6 +537,7 @@
     if (!frag.childNodes.length) frag.appendChild(el('p', 'leer', 'Nichts offen.'));
     $('tage').replaceChildren(frag);
     showCounts();
+    if (gewohnheiten) gewohnheiten.zeigen(view, mode);
   }
   document.addEventListener('focusout', function () {
     if (pending) setTimeout(function () { if (pending && !fieldFocused()) render(); }, 0);
@@ -667,6 +680,10 @@
 
   try { var f0 = localStorage.getItem(LS_FILTER); if (f0 && CATS.indexOf(f0) >= 0) { filter = f0; pressed('#filter', 'f', f0); setCat(f0); } } catch (e) {}
   try { var v0 = localStorage.getItem(LS_VIEW); if (v0 && ['heute','morgen','woche','naechste','alle'].indexOf(v0) >= 0) { view = v0; pressed('#ansicht', 'v', v0); } } catch (e) {}
+  self.Tagwerk = {
+    el: el, button: button, newId: newId, today: today, addDays: addDays, dow: dow, nice: nice, pruneGone: pruneGone, soon: soon,
+    anmelden: function (g) { gewohnheiten = g; g.zeigen(view, mode); sync(); }
+  };
   standText();
   render();
   start();
